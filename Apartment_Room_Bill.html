@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>คำนวณค่าห้อง</title>
+<meta name="claude:search" content="เว็บคำนวณค่าห้องเช่ารายเดือน กรอกเลขห้อง หน่วยไฟ และหน่วยน้ำ แล้วได้ใบสรุปยอดของแต่ละห้องพร้อมยอดรวม Monthly room rent and utility bill calculator.">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600&display=swap" rel="stylesheet">
+<style>
+[hidden]{display:none!important}
+:root{color-scheme:light;--bg:#eef2f4;--card:#fff;--ink:#17252d;--mute:#5b6b74;--line:#c9d4da;--acc:#0b6e75;--on:#fff;--err:#b3261e;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#101a20;--card:#19262e;--ink:#e6eef1;--mute:#9db0ba;--line:#34464f;--acc:#5cc8cf;--on:#08272a;--err:#ff8a80}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#101a20;--card:#19262e;--ink:#e6eef1;--mute:#9db0ba;--line:#34464f;--acc:#5cc8cf;--on:#08272a;--err:#ff8a80}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "IBM Plex Sans Thai",system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:1.25rem 1rem}
+h1{margin:0;font-size:1.6rem}p{margin:.2rem 0 1rem;color:var(--mute)}
+form{display:grid;grid-template-columns:1fr 1fr;gap:.75rem}
+label{display:block;font-size:.9rem}
+.full{grid-column:1/-1}
+input,select{width:100%;font:inherit;padding:.55rem .7rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+button{font:inherit;font-weight:600;border:0;border-radius:6px;padding:.65rem;background:var(--acc);color:var(--on);cursor:pointer}
+#err{color:var(--err);margin:.5rem 0}
+.bill{background:var(--card);border-top:4px solid var(--acc);padding:.8rem 1rem;margin-top:.8rem}
+.row{display:flex;justify-content:space-between;gap:1rem;font-variant-numeric:tabular-nums}
+.total{border-top:1px dashed var(--line);margin-top:.4rem;padding-top:.4rem;font-weight:600;font-size:1.2rem}
+.del{background:none;color:var(--mute);padding:0;font-weight:400;text-decoration:underline}
+#sum{margin-top:1rem}
+</style>
+</head>
+<body>
+<main>
+<h1>คำนวณค่าห้อง</h1>
+<p>ค่าห้อง 1,500 ไฟหน่วยละ 10 น้ำหน่วยละ 20 ค่าขยะ 200 (บาทต่อเดือน)</p>
+<div id="err" role="alert"></div>
+<form id="login">
+<label class="full">อีเมล<input id="email" type="email" required autocomplete="username"></label>
+<label class="full">รหัสผ่าน<input id="pass" type="password" required autocomplete="current-password"></label>
+<button class="full">เข้าสู่ระบบ</button>
+</form>
+<div id="app" hidden>
+<form id="f" novalidate>
+<label>เดือน<select id="mm"></select></label>
+<label>ปี (พ.ศ.)<select id="yy"></select></label>
+<label class="full">เลขห้อง<input id="room" list="rooms" placeholder="เช่น 101"><datalist id="rooms"></datalist></label>
+<label>ไฟ เดือนก่อน<input id="ep" type="number" min="0" step="any" inputmode="decimal"></label>
+<label>ไฟ เดือนนี้<input id="ec" type="number" min="0" step="any" inputmode="decimal"></label>
+<label>น้ำ เดือนก่อน<input id="wp" type="number" min="0" step="any" inputmode="decimal"></label>
+<label>น้ำ เดือนนี้<input id="wc" type="number" min="0" step="any" inputmode="decimal"></label>
+<button class="full">คำนวณและบันทึก</button>
+</form>
+<div id="list"></div>
+<div id="sum" class="row total"></div>
+<p><button id="out" class="del">ออกจากระบบ</button></p>
+</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+// ใส่ค่าจากโปรเจกต์ Supabase ของคุณ (ห้ามใช้ secret / service_role key)
+const SUPABASE_URL='https://eozkjwrtxcmyanwimxvs.supabase.co';
+const SUPABASE_KEY='sb_publishable_4X4mQdWZ-wcATERb-IHwsQ_sctX-Qfg';
+const RENT=1500,ELEC=10,WATER=20,TRASH=200,F=['ep','ec','wp','wc'];
+const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const MONTHS=['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+let data={};
+const $=id=>document.getElementById(id);
+const month=()=>$('yy').value+'-'+$('mm').value;
+const thai=m=>MONTHS[+m.slice(5)-1]+' '+(+m.slice(0,4)+543);
+const fail=t=>$('err').textContent=t;
+const money=n=>n.toLocaleString('th-TH',{maximumFractionDigits:2})+' บาท';
+const used=(c,p)=>Math.round((c-p)*100)/100;
+const total=r=>RENT+used(r.ec,r.ep)*ELEC+used(r.wc,r.wp)*WATER+TRASH;
+function el(cls,a,b){const d=document.createElement('div');d.className=cls;for(const t of[a,b]){const s=document.createElement('span');s.textContent=t;d.append(s)}return d}
+function render(){
+  $('list').textContent='';let all=0;
+  const m=month(),rooms=data[m]||{};
+  const names=Object.keys(rooms).sort((a,b)=>a.localeCompare(b,'th',{numeric:true}));
+  for(const n of names){
+    const r=rooms[n],box=document.createElement('section');box.className='bill';
+    const e=used(r.ec,r.ep),w=used(r.wc,r.wp);
+    const del=document.createElement('button');del.className='del';del.textContent='ลบรายการนี้';
+    del.onclick=async()=>{
+      const {error}=await db.from('bills').delete().match({room:n,month:m});
+      if(error)return fail('ลบไม่สำเร็จ: '+error.message);
+      load();
+    };
+    box.append(el('row','ห้อง '+n,thai(m)),el('row','ค่าห้อง',money(RENT)),
+      el('row',`ค่าไฟ ${r.ec} − ${r.ep} = ${e} หน่วย`,money(e*ELEC)),
+      el('row',`ค่าน้ำ ${r.wc} − ${r.wp} = ${w} หน่วย`,money(w*WATER)),
+      el('row','ค่าเก็บขยะ',money(TRASH)),el('row total','รวม',money(total(r))),del);
+    $('list').append(box);all+=total(r);
+  }
+  $('sum').replaceChildren(...(names.length?el('',`รวมเดือนนี้ (${names.length} ห้อง)`,money(all)).children:[]));
+}
+async function load(){
+  const {data:rows,error}=await db.from('bills').select('*').order('month').limit(1000);
+  if(error)return fail('โหลดข้อมูลไม่สำเร็จ: '+error.message);
+  data={};
+  for(const r of rows)(data[r.month]??={})[r.room]={ep:+r.ep,ec:+r.ec,wp:+r.wp,wc:+r.wc};
+  $('rooms').replaceChildren(...[...new Set(rows.map(r=>r.room))].map(n=>new Option(n)));
+  fail('');render();
+}
+function fill(){
+  const m=month(),n=$('room').value.trim();
+  const saved=data[m]?.[n];
+  const last=Object.keys(data).filter(k=>k<m&&data[k][n]).sort().pop();
+  const old=last&&data[last][n];
+  F.forEach(k=>$(k).value=saved?saved[k]:'');
+  if(!saved&&old){$('ep').value=old.ec;$('wp').value=old.wc}
+}
+$('mm').onchange=$('yy').onchange=()=>{fill();render()};
+$('room').onchange=fill;
+$('f').onsubmit=async ev=>{
+  ev.preventDefault();
+  const m=month(),n=$('room').value.trim();
+  if(!m||!n||F.some(k=>$(k).value===''))return fail('กรอกเดือน เลขห้อง และเลขมิเตอร์ให้ครบ');
+  const r={};F.forEach(k=>r[k]=+$(k).value);
+  if(F.some(k=>r[k]<0)||r.ec<r.ep||r.wc<r.wp)return fail('เลขเดือนนี้ต้องไม่น้อยกว่าเดือนก่อน และต้องไม่ติดลบ');
+  const {error}=await db.from('bills').upsert({room:n,month:m,...r},{onConflict:'owner_id,room,month'});
+  if(error)return fail('บันทึกไม่สำเร็จ: '+error.message);
+  await load();
+  ['room',...F].forEach(k=>$(k).value='');$('room').focus();
+};
+const now=new Date();
+MONTHS.forEach((t,i)=>$('mm').add(new Option(t,String(i+1).padStart(2,'0'))));
+for(let y=now.getFullYear()-5;y<=now.getFullYear()+1;y++)$('yy').add(new Option(y+543,y));
+$('mm').value=String(now.getMonth()+1).padStart(2,'0');$('yy').value=now.getFullYear();
+async function show(on){
+  $('login').hidden=on;$('app').hidden=!on;
+  if(on)await load();else{data={};render()}
+}
+$('login').onsubmit=async ev=>{
+  ev.preventDefault();
+  const {error}=await db.auth.signInWithPassword({email:$('email').value,password:$('pass').value});
+  if(error)return fail('เข้าสู่ระบบไม่สำเร็จ: '+error.message);
+  $('pass').value='';show(true);
+};
+$('out').onclick=async()=>{await db.auth.signOut();show(false)};
+db.auth.getSession().then(({data:d})=>show(!!d.session));
+</script>
+</body>
+</html>
